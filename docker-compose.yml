@@ -4,7 +4,7 @@ services:
     image: face-recognition-service:latest
     container_name: face-api
     restart: unless-stopped
-    env_file: .env
+    env_file: /home/ubuntu/.config/face-recog/face-api.env
     environment:
       REDIS_HOST: redis
     ports:
