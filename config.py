@@ -44,7 +44,7 @@ class ModelConfig:
 class DatabaseConfig:
     """Database configuration"""
     # MongoDB
-    mongo_url: str = os.getenv("MONGO_URL", "mongodb+srv://shramii:Shramii123@shramii.g8bnwb6.mongodb.net/?appName=Shramii")
+    mongo_url: str = os.getenv("MONGO_URL", "mongodb://localhost:27017")
     mongo_db_name: str = "shramii"
     face_encodings_collection: str = "face_encodings_v2"
     
@@ -132,8 +132,8 @@ class StorageConfig:
     enable_s3_storage: bool = os.getenv("ENABLE_S3_STORAGE", "true").lower() == "true"
     s3_bucket_name: Optional[str] = os.getenv("S3_BUCKET_NAME", "shramii")
     s3_region_name: Optional[str] = os.getenv("S3_REGION", "ap-south-1")
-    s3_access_key_id: Optional[str] = os.getenv("AWS_ACCESS_KEY_ID", "AKIATVFO3VA4R35SW25A")
-    s3_secret_access_key: Optional[str] = os.getenv("AWS_SECRET_ACCESS_KEY", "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")
+    s3_access_key_id: Optional[str] = os.getenv("AWS_ACCESS_KEY_ID")
+    s3_secret_access_key: Optional[str] = os.getenv("AWS_SECRET_ACCESS_KEY")
     s3_pending_prefix: str = os.getenv("S3_PENDING_PREFIX", "face-recog")
     s3_use_presigned_url: bool = os.getenv("S3_USE_PRESIGNED_URL", "false").lower() == "true"
     presigned_url_expiry_seconds: int = int(os.getenv("S3_PRESIGNED_EXPIRY", "86400"))

@@ -1,0 +1,24 @@
+services:
+  face-api:
+    build: .
+    image: face-recognition-service:latest
+    container_name: face-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      REDIS_HOST: redis
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data/uploads:/app/uploads
+      - ./data/models:/app/models
+      - ./data/vector_db:/app/vector_db
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    container_name: face-redis
+    restart: unless-stopped
+    volumes:
+      - ./data/redis:/data
