@@ -24,6 +24,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Application code (config.py and utils/ are required for enhanced features)
 COPY main_enhanced.py config.py ./
 COPY utils/ ./utils/
+COPY face_worker/ ./face_worker/
 
 # Runtime data dirs (mounted as volumes so models/uploads/index survive restarts)
 RUN mkdir -p uploads models vector_db

@@ -16,6 +16,26 @@ services:
     depends_on:
       - redis
 
+  # Queue worker. Only starts with: docker compose --profile worker up -d face-worker
+  # Needs FACE_JOBS_QUEUE_URL and FACE_RESULTS_QUEUE_URL in the env file.
+  face-worker:
+    profiles: ["worker"]
+    build: .
+    image: face-recognition-service:latest
+    container_name: face-worker
+    restart: unless-stopped
+    command: ["python", "-m", "face_worker.run"]
+    env_file: /home/ubuntu/.config/face-recog/face-api.env
+    environment:
+      REDIS_HOST: redis
+    healthcheck:
+      disable: true # The image's check calls the web API, which a worker doesn't run
+    volumes:
+      - ./data/uploads:/app/uploads
+      - ./data/models:/app/models
+    depends_on:
+      - redis
+
   redis:
     image: redis:7-alpine
     container_name: face-redis
