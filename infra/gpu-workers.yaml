@@ -1,0 +1,158 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  GPU face workers. Starts at 0 servers. The backend's FaceCapacityPlanner sets the number running, so
+  don't add scaling policies to this group. Cost applies only while servers are running.
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [staging, production]
+  ImageUri:
+    Type: String
+    Description: Worker image in ECR, built from Dockerfile.gpu
+  JobsQueueArn:
+    Type: String
+  JobsQueueUrl:
+    Type: String
+  ResultsQueueArn:
+    Type: String
+  ResultsQueueUrl:
+    Type: String
+  PhotoBucket:
+    Type: String
+  WorkerSecretArn:
+    Type: String
+    Description: Secrets Manager secret whose value is the MongoDB connection string
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Must have outbound internet or VPC endpoints, and network access to MongoDB
+  InstanceType:
+    Type: String
+    Default: g4dn.xlarge
+  MaxWorkers:
+    Type: Number
+    Default: 3
+    Description: Hard limit on running servers. Should match face.forecast.max-gpus.
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ecs/optimized-ami/amazon-linux-2/gpu/recommended/image_id
+    Description: Amazon's GPU image, which includes NVIDIA drivers and Docker GPU support
+
+Resources:
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly
+      Policies:
+        - PolicyName: face-worker
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:ChangeMessageVisibility
+                  - sqs:GetQueueAttributes
+                Resource: !Ref JobsQueueArn
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !Ref ResultsQueueArn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${PhotoBucket}/face-requests/*"
+              # Without this, S3 reports a missing photo as "access denied" and the job keeps retrying.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:aws:s3:::${PhotoBucket}"
+                Condition:
+                  StringLike:
+                    s3:prefix: face-requests/*
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref WorkerSecretArn
+
+  WorkerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref WorkerRole
+
+  # Workers pull jobs from SQS, so nothing needs to connect to them.
+  WorkerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Face workers, no inbound access
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+
+  WorkerLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile:
+          Arn: !GetAtt WorkerInstanceProfile.Arn
+        SecurityGroupIds:
+          - !Ref WorkerSecurityGroup
+        MetadataOptions:
+          HttpTokens: required
+          # The container needs one extra hop to reach the instance role.
+          HttpPutResponseHopLimit: 2
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 60
+              VolumeType: gp3
+              DeleteOnTermination: true
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: Name
+                Value: !Sub "face-worker-${Environment}"
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -euo pipefail
+            yum install -y awscli
+            REGISTRY="$(echo '${ImageUri}' | cut -d/ -f1)"
+            aws ecr get-login-password --region ${AWS::Region} | docker login --username AWS --password-stdin "$REGISTRY"
+            MONGO_URL="$(aws secretsmanager get-secret-value --region ${AWS::Region} --secret-id '${WorkerSecretArn}' --query SecretString --output text)"
+            export MONGO_URL
+            docker run -d --restart unless-stopped --gpus all --name face-worker \
+              -e MONGO_URL \
+              -e FACE_JOBS_QUEUE_URL='${JobsQueueUrl}' \
+              -e FACE_RESULTS_QUEUE_URL='${ResultsQueueUrl}' \
+              -e S3_REGION='${AWS::Region}' \
+              -e S3_BUCKET_NAME='${PhotoBucket}' \
+              -e AWS_REGION='${AWS::Region}' \
+              '${ImageUri}'
+
+  WorkerGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: !Sub "face-workers-${Environment}"
+      MinSize: "0"
+      MaxSize: !Ref MaxWorkers
+      VPCZoneIdentifier: !Ref SubnetIds
+      LaunchTemplate:
+        LaunchTemplateId: !Ref WorkerLaunchTemplate
+        Version: !GetAtt WorkerLaunchTemplate.LatestVersionNumber
+
+Outputs:
+  AutoScalingGroupName:
+    Description: Set as face.forecast.auto-scaling-group-name
+    Value: !Ref WorkerGroup

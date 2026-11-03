@@ -9,9 +9,11 @@ import time
 from typing import Any, Optional
 
 import boto3
+import onnxruntime
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
+from config import config
 from face_worker.processor import (
     FaceJobProcessor,
     PermanentJobError,
@@ -28,6 +30,21 @@ from main_enhanced import (  # noqa: E402
 )
 
 logger = logging.getLogger("face_worker")
+
+
+def extract_encoding_for_job(image: Any, enhance: bool) -> Optional[Any]:
+    return extract_face_encoding_enhanced(
+        image, enable_preprocessing=enhance, enable_quality_check=False
+    )["encoding"]
+
+
+def check_gpu_available() -> None:
+    """ONNX Runtime falls back to CPU silently, which would mean paying for a GPU and not using it."""
+    if not config.performance.use_gpu:
+        return
+    providers = onnxruntime.get_available_providers()
+    if "CUDAExecutionProvider" not in providers:
+        raise RuntimeError(f"USE_GPU is set but CUDA isn't available: {providers}")
 
 
 def build_processor(region: str, max_age_seconds: int) -> FaceJobProcessor:
@@ -51,11 +68,6 @@ def build_processor(region: str, max_age_seconds: int) -> FaceJobProcessor:
         except HTTPException as error:
             raise PermanentJobError("Photo could not be read") from error
 
-    def extract_encoding(image: Any, enhance: bool) -> Optional[Any]:
-        return extract_face_encoding_enhanced(
-            image, enable_preprocessing=enhance, enable_quality_check=False
-        )["encoding"]
-
     def load_registered_face(employee_id: str) -> Optional[RegisteredFace]:
         document = face_encodings_collection.find_one(
             {"employee_id": employee_id, "active": True}, {"encoding": 1, "name": 1}
@@ -67,7 +79,7 @@ def build_processor(region: str, max_age_seconds: int) -> FaceJobProcessor:
     return FaceJobProcessor(
         fetch_photo=fetch_photo,
         decode_image=decode_image,
-        extract_encoding=extract_encoding,
+        extract_encoding=extract_encoding_for_job,
         load_registered_face=load_registered_face,
         max_age_seconds=max_age_seconds,
     )
@@ -78,6 +90,8 @@ def main() -> None:
     results_queue_url = os.environ["FACE_RESULTS_QUEUE_URL"]
     region = os.getenv("S3_REGION", "ap-south-1")
     max_age_seconds = int(os.getenv("FACE_WORKER_MAX_AGE_SECONDS", "900"))
+
+    check_gpu_available()
 
     stopping = {"value": False}
 
