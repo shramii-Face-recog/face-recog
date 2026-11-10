@@ -56,4 +56,6 @@ uploads/
 # Docker
 Dockerfile
 docker-compose.yml
+data/
+.env
 .dockerignore 

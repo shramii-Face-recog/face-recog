@@ -1,48 +1,42 @@
-# Use Python 3.9 slim image as base
-FROM python:3.9-slim
+# Python 3.10 on bookworm: pinned deps need py<=3.11, and onnxruntime 1.16 needs glibc<2.41 (execstack)
+FROM python:3.10-slim-bookworm
 
-# Set working directory
 WORKDIR /app
 
-# Install system dependencies required for face_recognition and OpenCV
-RUN apt-get update && apt-get install -y \
+# System dependencies for insightface (C++ build) and OpenCV
+RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
+    curl \
     libopenblas-dev \
     liblapack-dev \
-    libx11-dev \
-    libgtk-3-dev \
     libglib2.0-0 \
     libsm6 \
     libxext6 \
-    libxrender-dev \
-    libfontconfig1 \
-    libice6 \
+    libxrender1 \
+    libgl1 \
+    libmagic1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements first to leverage Docker cache
 COPY requirements.txt .
-
-# Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
-COPY main.py .
+# Application code (config.py and utils/ are required for enhanced features)
+COPY main_enhanced.py config.py ./
+COPY utils/ ./utils/
+COPY face_worker/ ./face_worker/
 
-# Create uploads directory
-RUN mkdir -p uploads
+# Runtime data dirs (mounted as volumes so models/uploads/index survive restarts)
+RUN mkdir -p uploads models vector_db
 
-# Expose port 8000
 EXPOSE 8000
 
-# Set environment variables
-ENV PYTHONUNBUFFERED=1
-ENV PORT=8000
-ENV HOST=0.0.0.0
+ENV PYTHONUNBUFFERED=1 \
+    PORT=8000 \
+    HOST=0.0.0.0
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=30s --start-period=40s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=30s --start-period=180s --retries=3 \
   CMD curl -f http://localhost:8000/health || exit 1
 
-# Run the application
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"] 
+# Single worker: models and the in-memory vector index are per-process
+CMD ["uvicorn", "main_enhanced:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

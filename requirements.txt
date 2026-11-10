@@ -35,9 +35,10 @@ faiss-cpu==1.7.4
 annoy==1.17.3
 
 # Advanced ML and Deep Learning
-torch==2.1.1
-torchvision==0.16.1
-tensorflow==2.15.0
+# torch/torchvision/tensorflow are not imported anywhere; disabled to keep the image small
+# torch==2.1.1
+# torchvision==0.16.1
+# tensorflow==2.15.0
 onnx==1.15.0
 boto3==1.35.83
 

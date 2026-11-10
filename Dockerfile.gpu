@@ -1,0 +1,42 @@
+# GPU face worker. Needs a host with NVIDIA drivers, run with: docker run --gpus all ...
+# onnxruntime-gpu 1.16 needs CUDA 11.8 and cuDNN 8.
+FROM nvidia/cuda:11.8.0-cudnn8-runtime-ubuntu22.04
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.10 \
+    python3.10-dev \
+    python3-pip \
+    build-essential \
+    cmake \
+    libopenblas-dev \
+    liblapack-dev \
+    libglib2.0-0 \
+    libsm6 \
+    libxext6 \
+    libxrender1 \
+    libgl1 \
+    libmagic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN sed -i 's/^onnxruntime==/onnxruntime-gpu==/' requirements.txt \
+    && python3.10 -m pip install --no-cache-dir -r requirements.txt
+
+# Fail the build if a dependency pulled in the CPU package, which would silently replace GPU support.
+RUN python3.10 -c "import onnxruntime as o; assert 'CUDAExecutionProvider' in o.get_available_providers(), o.get_available_providers()"
+
+COPY main_enhanced.py config.py ./
+COPY utils/ ./utils/
+COPY face_worker/ ./face_worker/
+
+RUN mkdir -p uploads vector_db
+
+# Include the model so a new server doesn't download it during a rush.
+RUN python3.10 -c "from insightface.app import FaceAnalysis; FaceAnalysis(name='buffalo_l', root='models', providers=['CPUExecutionProvider'])"
+
+ENV PYTHONUNBUFFERED=1 \
+    USE_GPU=true
+
+CMD ["python3.10", "-m", "face_worker.run"]
