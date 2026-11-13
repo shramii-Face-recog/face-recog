@@ -7,6 +7,13 @@ Parameters:
   Environment:
     Type: String
     AllowedValues: [staging, production]
+  AlarmTopicArn:
+    Type: String
+    Default: ''
+    Description: SNS topic the dead-letter alarms notify (e.g. shramii-api-alerts). Empty = no notification.
+
+Conditions:
+  HasAlarmTopic: !Not [!Equals [!Ref AlarmTopicArn, '']]
 
 Resources:
   JobsDeadLetterQueue:
@@ -63,6 +70,8 @@ Resources:
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+      OKActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
 
   ResultsDeadLetterAlarm:
     Type: AWS::CloudWatch::Alarm
@@ -80,6 +89,8 @@ Resources:
       Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
+      AlarmActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
+      OKActions: !If [HasAlarmTopic, [!Ref AlarmTopicArn], !Ref AWS::NoValue]
 
 Outputs:
   JobsQueueUrl:
